@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Minha Garagem 3D</title>
+<meta name="claude:search" content="Jogo de corrida 3D em que você monta ou desenha seu carro, desvia do trânsito, usa nitro e corre com outras pessoas que estão com a página aberta. Funciona com teclado ou toque.">
+<style>
+:root{--bg:#dfe6ee;--card:#fff;--ink:#172033;--line:#b7c2d3;--go:#1f5fd1;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141a26;--card:#1e2636;--ink:#eef2f8;--line:#3b475f;--go:#3d7bea;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#141a26;--card:#1e2636;--ink:#eef2f8;--line:#3b475f;--go:#3d7bea;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:10px}
+#tela{width:100%;height:240px;border-radius:12px;overflow:hidden}
+body.correndo #tela{height:62vh}
+.op{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0}
+.op b{width:92px}
+button,input{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:8px;padding:6px 10px}
+button[aria-pressed=true]{border-color:var(--go);box-shadow:inset 0 0 0 1px var(--go)}
+input[type=color]{width:56px;height:38px;padding:2px}
+.go{width:100%;background:var(--go);border-color:var(--go);color:#fff;font-weight:700;padding:12px}
+.ctl{display:flex;gap:8px;margin-top:8px}
+.ctl button{flex:1;padding:14px;touch-action:none;user-select:none;-webkit-user-select:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<p id="placar" style="margin:0 0 8px;font-weight:700">Minha Garagem 3D</p>
+<div id="tela"></div>
+<p id="online" style="margin:6px 0"></p>
+<section id="garagem">
+<div class="op"><b>Nome</b><input id="nome" maxlength="14" size="14"></div>
+<div id="opcoes"></div>
+<div id="editor" hidden><div class="op" id="paleta"></div><canvas id="grade" width="192" height="320" style="background:#59616f;touch-action:none;border-radius:8px" aria-label="Grade para desenhar o carro"></canvas></div>
+<div class="op"><b>Pintura</b><input type="color" id="cor" aria-label="Cor do carro"><b style="width:auto">Faixa</b><input type="color" id="cor2" aria-label="Cor da faixa"></div>
+<button class="go" id="correr">Correr</button>
+</section>
+<section id="corrida" hidden>
+<div class="ctl"><button id="esq" aria-label="Esquerda">◀</button><button id="nit">Nitro</button><button id="dir" aria-label="Direita">▶</button></div>
+<div class="ctl"><button id="voltar">Voltar à garagem</button><button id="denovo">Recomeçar</button></div>
+</section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),T=THREE;
+let car={nome:'Relâmpago',modelo:0,rodas:0,aero:0,faixa:1,cor:'#e03131',cor2:'#ffffff',pista:0,som:0,px:''},rec=0;
+try{Object.assign(car,JSON.parse(localStorage.getItem('carro')||'{}'));rec=+localStorage.getItem('rec')||0}catch(e){}
+const M=[{v:6,m:6,vid:3},{v:5,m:8,vid:3},{v:4,m:4,vid:5},{v:8,m:7,vid:2},{v:6,m:6,vid:3}];
+const PAL=['','#e03131','#1c7ed6','#2f9e44','#f5c542','#ffffff','#111111','#9fd3ff','#ae3ec9'];
+const PADRAO=Array.from({length:240},(_,i)=>{const x=i%12,y=i/12|0;if((x<2||x>9)&&(y>2&&y<7||y>12&&y<17))return 6;if(x<2||x>9||y<1||y>18)return 0;return y>6&&y<10?7:1}).join('');
+const PISTAS=[['#3f8f4a','#4a505c','#8ecbf0'],['#d9b36c','#6b5d52','#f6c99b'],['#eef4fb','#7d8a9c','#cfdbe8'],['#10142a','#252a3a','#070918']];
+const OP={modelo:['Carroceria',['Esportivo','Fusca','Picape','Fórmula','Meu desenho']],rodas:['Rodas',['Normais','Largas','Douradas']],aero:['Aerofólio',['Nenhum','Baixo','Grande']],faixa:['Detalhe',['Liso','Listra','Dupla']],pista:['Pista',['Cidade','Deserto','Neve','Noite neon']],som:['Som',['Ligado','Desligado']]};
+
+const cena=new T.Scene(),cam=new T.PerspectiveCamera(60,2,.1,400),ren=new T.WebGLRenderer({antialias:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,2));$('tela').append(ren.domElement);
+cena.add(new T.HemisphereLight(0xffffff,0x555566,.85));const sol=new T.DirectionalLight(0xffffff,.6);sol.position.set(5,10,6);cena.add(sol);
+const caixa=new T.BoxGeometry(1,1,1),roda=new T.CylinderGeometry(.45,.45,1,14);roda.rotateZ(Math.PI/2);
+const mats={},mat=c=>mats[c]||(mats[c]=new T.MeshLambertMaterial({color:c}));
+function peca(g,c,w,h,d,x,y,z,geo=caixa){const m=new T.Mesh(geo,mat(c));m.scale.set(w,h,d);m.position.set(x,y,z);g.add(m);return m}
+const hex=c=>/^#[0-9a-f]{6}$/i.test(c)?c:'#888888';
+function carro(o){
+ const g=new T.Group(),md=M[o.modelo]?+o.modelo:0,c=hex(o.cor),c2=hex(o.cor2);
+ if(md==4){const px=typeof o.px=='string'&&o.px?o.px:PADRAO;
+  for(let i=0;i<240;i++){const p=+px[i];if(!PAL[p])continue;const h=p==6?.5:p==7?1.1:.8;peca(g,PAL[p],.2,h,.2,(i%12-5.5)*.2,.15+h/2,((i/12|0)-9.5)*.2)}return g}
+ const [w,h,d]=[[2,.6,3.8],[2,.8,3.2],[2.2,.8,4.2],[1,.5,3.8]][md];
+ peca(g,c,w,h,d,0,.45+h/2,0);
+ if(md==0)peca(g,'#9fd3ff',1.6,.55,1.5,0,1.3,.2);
+ if(md==1){const s=peca(g,c,1,1,1,0,1.2,.1,new T.SphereGeometry(1,16,12));s.scale.set(.95,.85,1.2);peca(g,'#9fd3ff',1.6,.4,1.2,0,1.6,-.15)}
+ if(md==2){peca(g,c,2.1,.8,1.4,0,1.6,-.5);peca(g,'#9fd3ff',2.14,.45,.9,0,1.7,-.65)}
+ if(md==3){peca(g,c2,2.2,.12,.5,0,.55,-1.9);peca(g,'#222',.6,.45,.7,0,1.1,.3)}
+ for(const x of o.faixa==1?[0]:o.faixa==2?[-.25,.25]:[])peca(g,c2,o.faixa==1?.4:.18,.04,d+.02,x,.47+h,0);
+ for(const sx of[-1,1])for(const sz of[-1,1])peca(g,o.rodas==2?'#f5c542':'#151515',o.rodas==1?.7:.4,1,1,sx*(md==3?1:w/2),.45,sz*d*.32,roda);
+ for(const sx of[-1,1]){peca(g,'#fff6a8',.35,.18,.06,sx*w*.3,.75,-d/2);peca(g,'#ff3030',.35,.18,.06,sx*w*.3,.75,d/2)}
+ if(o.aero>0){const y=o.aero==2?1.75:1.35;peca(g,'#222',o.aero==2?2.4:w,.12,.5,0,y,d/2-.2);for(const sx of[-.6,.6])peca(g,'#222',.1,y-.8,.2,sx*w/2,(y+.8)/2,d/2-.2)}
+ return g;
+}
+const chao=peca(cena,'#3f8f4a',120,.1,400,0,-.1,-150),asf=peca(cena,'#4a505c',14,.1,400,0,-.04,-150),marcas=[],cenario=[];
+for(let i=0;i<20;i++){for(const x of[-3.4,0,3.4])marcas.push(peca(cena,'#ffffff',.18,.04,3,x,.03,-i*8));
+ for(const s of[-1,1]){const h=2+Math.random()*5;cenario.push(peca(cena,['#2b6e3c','#8a6f9e','#b5654a'][i%3],2,h,2,s*(10+Math.random()*8),h/2,-i*8))}}
+let meu,J=null,ac,tinta=1,tecla={},itens=[];
+function ambiente(){const p=PISTAS[car.pista]||PISTAS[0];chao.material=mat(p[0]);asf.material=mat(p[1]);cena.background=new T.Color(p[2]);cena.fog=new T.Fog(p[2],60,170)}
+function som(f,d=.1,tipo='square'){if(car.som==1||!ac)return;const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime;o.type=tipo;o.frequency.value=f;v.gain.setValueAtTime(.08,t);v.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(v).connect(ac.destination);o.start(t);o.stop(t+d)}
+function salvar(){try{localStorage.setItem('carro',JSON.stringify(car));localStorage.setItem('rec',rec)}catch(e){}}
+function garagem(){
+ if(meu)cena.remove(meu);meu=carro(car);cena.add(meu);ambiente();
+ $('editor').hidden=car.modelo!=4;grade();$('opcoes').innerHTML='';
+ for(const k in OP){const d=document.createElement('div');d.className='op';d.innerHTML=`<b>${OP[k][0]}</b>`;
+  OP[k][1].forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;b.setAttribute('aria-pressed',car[k]==i);b.onclick=()=>{car[k]=i;salvar();garagem();avisar()};d.append(b)});$('opcoes').append(d)}
+}
+const gd=$('grade').getContext('2d');
+function grade(){gd.clearRect(0,0,192,320);[...(car.px||PADRAO)].forEach((p,i)=>{const x=i%12*16,y=(i/12|0)*16;if(+p){gd.fillStyle=PAL[p];gd.fillRect(x,y,16,16)}gd.strokeStyle='#fff3';gd.strokeRect(x,y,16,16)})}
+function pintar(e){const r=$('grade').getBoundingClientRect(),x=Math.floor((e.clientX-r.left)/r.width*12),y=Math.floor((e.clientY-r.top)/r.height*20);if(x<0||x>11||y<0||y>19)return;const a=[...(car.px||PADRAO)];if(a[y*12+x]==tinta)return;a[y*12+x]=tinta;car.px=a.join('');salvar();garagem();avisar()}
+$('grade').onpointerdown=pintar;$('grade').onpointermove=e=>{if(e.buttons)pintar(e)};
+PAL.forEach((cor,i)=>{const b=document.createElement('button');b.textContent=i?'':'Apagar';if(i){b.style.cssText=`background:${cor};width:34px;height:34px`;b.setAttribute('aria-label','Cor '+i)}b.setAttribute('aria-pressed',i==tinta);b.onclick=()=>{tinta=i;[...$('paleta').children].forEach((o,j)=>o.setAttribute('aria-pressed',j==i))};$('paleta').append(b)});
+for(const k of['nome','cor','cor2']){$(k).value=car[k];$(k).oninput=e=>{car[k]=e.target.value;salvar();garagem();avisar()}}
+
+let room=null,outros=new Map(),ultimo=0;
+function avisar(){if(!room)return;room.presence({car:{...car},x:J?+J.x.toFixed(2):0,d:J?Math.round(J.d):0,pts:J?Math.floor(J.pts):0,on:!!J&&!J.fim}).catch(()=>{})}
+function receber({peers}){
+ const vivos=new Set();
+ for(const p of peers){const s=p.presence;if(p.sameTab||!s||!s.car)continue;vivos.add(p.peer);
+  let o=outros.get(p.peer);const chave=JSON.stringify(s.car);
+  if(!o||o.chave!=chave){if(o)cena.remove(o.g);o={chave,g:carro(s.car)};cena.add(o.g);outros.set(p.peer,o)}
+  Object.assign(o,{nome:String(s.car.nome||'Piloto').slice(0,14),x:Math.max(-6,Math.min(6,+s.x||0)),d:+s.d||0,pts:+s.pts||0,on:!!s.on})}
+ for(const[id,o]of outros)if(!vivos.has(id)){cena.remove(o.g);outros.delete(id)}
+}
+$('online').textContent='Conectando ao modo online…';
+(async()=>{try{room=window.claude?await claude.use('room'):null}catch(e){}
+ if(!room){$('online').textContent='Modo online indisponível aqui. Você pode jogar sozinho.';return}
+ room.onPeers(receber,()=>{$('online').textContent='A conexão online falhou.'});avisar()})();
+
+function limpar(){itens.forEach(i=>cena.remove(i.g));itens=[]}
+function iniciar(){
+ limpar();tecla={};try{ac=ac||new AudioContext();ac.resume()}catch(e){}
+ $('garagem').hidden=true;$('corrida').hidden=false;document.body.className='correndo';
+ J={x:0,d:0,t:0,prox:0,pts:0,vidas:M[car.modelo].vid,inv:0,nitro:100,fim:false};scrollTo(0,0);
+}
+function correr(dt){
+ const s=M[car.modelo],turbo=tecla.n&&J.nitro>0,v=((s.v+(car.aero==1))*.085+Math.min(J.t/5000,.6))*(turbo?1.7:1)*dt;
+ J.t+=dt;J.d+=v;J.pts+=v/2;J.inv-=dt;
+ J.nitro=Math.max(0,Math.min(100,J.nitro+(turbo?-1:.12)*dt));
+ J.x=Math.max(-5.8,Math.min(5.8,J.x+((tecla.d?1:0)-(tecla.e?1:0))*(s.m+(car.rodas==1)+(car.aero==2)*2)*.028*dt));
+ for(const m of[...marcas,...cenario]){m.position.z+=v;if(m.position.z>12)m.position.z-=160}
+ J.prox-=v;
+ if(J.prox<0){J.prox=18;const moeda=Math.random()<.3,x=[-5.1,-1.7,1.7,5.1][Math.random()*4|0];
+  const g=moeda?new T.Group():carro({modelo:Math.random()*3|0,cor:PAL[1+(Math.random()*4|0)]});
+  if(moeda)peca(g,'#f5c542',.3,1.4,1.4,0,1,0,roda);g.position.set(x,0,-150);cena.add(g);itens.push({g,moeda})}
+ itens=itens.filter(i=>{const p=i.g.position;p.z+=v*(i.moeda?1:.8);if(i.moeda)i.g.rotation.y+=.08*dt;
+  const bateu=Math.abs(p.x-J.x)<1.8&&Math.abs(p.z)<(i.moeda?2:3.4);
+  if(bateu&&i.moeda){J.pts+=50;J.nitro=Math.min(100,J.nitro+15);som(990,.12);cena.remove(i.g);return false}
+  if(bateu&&J.inv<0){J.vidas--;J.inv=80;som(70,.35,'sawtooth');cena.remove(i.g);return false}
+  if(p.z>15){cena.remove(i.g);return false}return true});
+ if(J.vidas<=0){J.fim=true;rec=Math.max(rec,Math.floor(J.pts));salvar();som(120,.8,'triangle');avisar()}
+}
+let ant=performance.now(),giro=0;
+function loop(agora){
+ requestAnimationFrame(loop);const dt=Math.min((agora-ant)/16.7,3);ant=agora;
+ const L=$('tela').clientWidth,A=$('tela').clientHeight;
+ if(ren.domElement.width!=Math.floor(L*ren.getPixelRatio())||ren.domElement.height!=Math.floor(A*ren.getPixelRatio())){ren.setSize(L,A);cam.aspect=L/A;cam.updateProjectionMatrix()}
+ if(J){if(!J.fim)correr(dt);meu.position.x=J.x;meu.rotation.y=0;meu.visible=J.inv<0||Math.floor(J.inv/6)%2==0;
+  cam.position.set(J.x*.6,5.5,9);cam.lookAt(J.x*.6,1,-8);
+  $('placar').textContent=J.fim?`Fim de corrida: ${Math.floor(J.pts)} pontos | Recorde ${rec}`:`Pontos ${Math.floor(J.pts)} | Vidas ${J.vidas} | Nitro ${Math.round(J.nitro)}%`;
+  if(agora-ultimo>100&&!J.fim){ultimo=agora;avisar()}
+ }else{giro+=.008*dt;meu.position.x=0;meu.visible=true;meu.rotation.y=giro;cam.position.set(0,3.2,5.8);cam.lookAt(0,.6,0);$('placar').textContent=`Minha Garagem 3D | Recorde ${rec}`}
+ const lista=[];
+ for(const o of outros.values()){o.g.visible=!!J&&o.on;const z=J?J.d-o.d:0;o.g.position.set(o.x,0,Math.max(-150,Math.min(12,z)));if(o.on)lista.push(`${o.nome}: ${o.pts}`)}
+ if(room)$('online').textContent=outros.size?`Online com você: ${outros.size}. ${lista.join(' | ')}`:'Só você por aqui. Compartilhe o link para correr com amigos.';
+ ren.render(cena,cam);
+}
+const K={ArrowLeft:'e',a:'e',A:'e',ArrowRight:'d',d:'d',D:'d',ArrowUp:'n',w:'n',W:'n'};
+addEventListener('keydown',e=>{if(J&&K[e.key]){tecla[K[e.key]]=1;e.preventDefault()}});
+addEventListener('keyup',e=>{if(K[e.key])tecla[K[e.key]]=0});
+for(const[id,k]of[['esq','e'],['dir','d'],['nit','n']]){const b=$(id);b.onpointerdown=()=>tecla[k]=1;b.onpointerup=b.onpointerleave=b.onpointercancel=()=>tecla[k]=0}
+$('correr').onclick=iniciar;$('denovo').onclick=iniciar;
+$('voltar').onclick=()=>{J=null;limpar();$('corrida').hidden=true;$('garagem').hidden=false;document.body.className='';avisar()};
+garagem();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
